@@ -12,24 +12,46 @@ struct MacSweepApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandMenu("Go") {
-                Button("Smart Scan") { nav.pane = .smart }.keyboardShortcut("1")
-                Button("Large & Old Files") { nav.pane = .large }.keyboardShortcut("2")
-                Button("Uninstaller") { nav.pane = .uninstaller }.keyboardShortcut("3")
+                ForEach(Array(Pane.allCases.enumerated()), id: \.element) { item in
+                    Button(item.element.rawValue) { nav.pane = item.element }
+                        .keyboardShortcut(KeyEquivalent(Character(String(item.offset + 1))))
+                }
             }
         }
+
+        MenuBarExtra("MacSweep", systemImage: "sparkles") {
+            MenuBarView()
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
 enum Pane: String, CaseIterable, Identifiable {
     case smart = "Smart Scan"
+    case lens = "Space Lens"
     case large = "Large & Old Files"
+    case duplicates = "Duplicates"
     case uninstaller = "Uninstaller"
+    case leftovers = "App Leftovers"
+    case optimize = "Optimization"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .smart: return "sparkles"
+        case .lens: return "circle.hexagongrid"
         case .large: return "doc.on.doc"
+        case .duplicates: return "square.on.square"
         case .uninstaller: return "xmark.app"
+        case .leftovers: return "folder.badge.minus"
+        case .optimize: return "speedometer"
+        }
+    }
+    var section: String {
+        switch self {
+        case .smart: return "Cleanup"
+        case .lens, .large, .duplicates: return "My Clutter"
+        case .uninstaller, .leftovers: return "Applications"
+        case .optimize: return "Performance"
         }
     }
 }
@@ -42,17 +64,27 @@ final class NavModel: ObservableObject {
 struct ContentView: View {
     @ObservedObject var nav: NavModel
     @StateObject private var junk = JunkModel()
+    @StateObject private var lens = SpaceLensModel()
     @StateObject private var large = LargeFilesModel()
+    @StateObject private var dups = DuplicatesModel()
     @StateObject private var apps = UninstallerModel()
+    @StateObject private var orphans = OrphanModel()
+    @StateObject private var optimize = OptimizeModel()
+
+    private let sections = ["Cleanup", "My Clutter", "Applications", "Performance"]
 
     var body: some View {
         NavigationSplitView {
             List(selection: $nav.pane) {
-                ForEach(Pane.allCases) { p in
-                    Label(p.rawValue, systemImage: p.icon).tag(p as Pane?)
+                ForEach(sections, id: \.self) { sec in
+                    Section(sec) {
+                        ForEach(Pane.allCases.filter { $0.section == sec }) { p in
+                            Label(p.rawValue, systemImage: p.icon).tag(p as Pane?)
+                        }
+                    }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
             .safeAreaInset(edge: .bottom) {
                 Button {
                     FS.openFullDiskAccessSettings()
@@ -66,11 +98,15 @@ struct ContentView: View {
         } detail: {
             switch nav.pane ?? .smart {
             case .smart: SmartScanView(model: junk)
+            case .lens: SpaceLensView(model: lens)
             case .large: LargeFilesView(model: large)
+            case .duplicates: DuplicatesView(model: dups)
             case .uninstaller: UninstallerView(model: apps)
+            case .leftovers: OrphansView(model: orphans)
+            case .optimize: OptimizeView(model: optimize)
             }
         }
-        .frame(minWidth: 920, minHeight: 620)
+        .frame(minWidth: 960, minHeight: 640)
     }
 }
 
@@ -96,6 +132,7 @@ struct StatCard: View {
             }
             ProgressView(value: min(max(fraction, 0), 1)).tint(tint)
             Text(value).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(14)
         .frame(maxWidth: .infinity)
@@ -110,11 +147,25 @@ final class StatsModel: ObservableObject {
     @Published var diskFree: Int64 = 0
     @Published var ramUsed: UInt64 = 0
     @Published var ramTotal: UInt64 = 0
+    @Published var swapUsed: UInt64 = 0
+    @Published var cpu: Double = 0
+    @Published var freeingRAM = false
     private var timer: Timer?
+    private var lastTicks: (busy: UInt64, total: UInt64) = (0, 0)
+
+    var diskUsed: Int64 { max(diskTotal - diskFree, 0) }
+    var diskFraction: Double { diskTotal > 0 ? Double(diskUsed) / Double(diskTotal) : 0 }
+    var ramFraction: Double { ramTotal > 0 ? Double(ramUsed) / Double(ramTotal) : 0 }
+    var memoryText: String {
+        var t = "\(FS.formatMemory(ramUsed)) of \(FS.formatMemory(ramTotal)) used"
+        if swapUsed > 0 { t += " · swap \(FS.formatMemory(swapUsed))" }
+        return t
+    }
 
     init() {
+        lastTicks = SystemInfo.cpuTicks()
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
     }
@@ -126,13 +177,60 @@ final class StatsModel: ObservableObject {
         let m = SystemInfo.memory()
         ramUsed = m.used
         ramTotal = m.total
+        swapUsed = SystemInfo.swapUsed()
+        let t = SystemInfo.cpuTicks()
+        let dt = t.total &- lastTicks.total
+        if dt > 0 && t.total > lastTicks.total { cpu = Double(t.busy &- lastTicks.busy) / Double(dt) }
+        lastTicks = t
     }
 
     func freeRAM() {
-        let script = NSAppleScript(source: "do shell script \"/usr/sbin/purge\" with administrator privileges")
-        var err: NSDictionary?
-        script?.executeAndReturnError(&err)
-        refresh()
+        freeingRAM = true
+        Task.detached(priority: .userInitiated) {
+            _ = Shell.run("/usr/sbin/purge", admin: true)
+            await MainActor.run {
+                self.freeingRAM = false
+                self.refresh()
+            }
+        }
+    }
+}
+
+struct MenuBarView: View {
+    @StateObject private var stats = StatsModel()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("MacSweep", systemImage: "sparkles").font(.headline)
+            meter("CPU", "\(Int((stats.cpu * 100).rounded()))%", stats.cpu, .orange)
+            meter("Memory", "\(FS.formatMemory(stats.ramUsed)) of \(FS.formatMemory(stats.ramTotal))", stats.ramFraction, .purple)
+            meter("Storage", "\(FS.format(stats.diskFree)) free", stats.diskFraction, .blue)
+            HStack {
+                Button(stats.freeingRAM ? "Freeing…" : "Free Up RAM") { stats.freeRAM() }
+                    .disabled(stats.freeingRAM)
+                Spacer()
+                Button("Open MacSweep") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    for w in NSApp.windows where w.canBecomeMain { w.makeKeyAndOrderFront(nil) }
+                }
+            }
+            Divider()
+            Button("Quit MacSweep") { NSApp.terminate(nil) }
+                .buttonStyle(.borderless)
+        }
+        .padding(14)
+        .frame(width: 290)
+    }
+
+    private func meter(_ title: String, _ value: String, _ fraction: Double, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.subheadline.weight(.medium))
+                Spacer()
+                Text(value).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            ProgressView(value: min(max(fraction, 0), 1)).tint(tint)
+        }
     }
 }
 
@@ -146,15 +244,16 @@ struct SmartScanView: View {
         VStack(spacing: 18) {
             HStack(spacing: 14) {
                 StatCard(title: "Storage", icon: "internaldrive.fill",
-                         value: "\(FS.format(stats.diskTotal - stats.diskFree)) used · \(FS.format(stats.diskFree)) free",
-                         fraction: stats.diskTotal > 0 ? Double(stats.diskTotal - stats.diskFree) / Double(stats.diskTotal) : 0,
-                         tint: .blue)
+                         value: "\(FS.format(stats.diskUsed)) used · \(FS.format(stats.diskFree)) free of \(FS.format(stats.diskTotal))",
+                         fraction: stats.diskFraction, tint: .blue)
                 StatCard(title: "Memory", icon: "memorychip",
-                         value: "\(FS.formatMemory(stats.ramUsed)) of \(FS.formatMemory(stats.ramTotal)) in use",
-                         fraction: stats.ramTotal > 0 ? Double(stats.ramUsed) / Double(stats.ramTotal) : 0,
-                         tint: .purple,
-                         actionTitle: "Free Up RAM",
+                         value: stats.memoryText,
+                         fraction: stats.ramFraction, tint: .purple,
+                         actionTitle: stats.freeingRAM ? "Freeing…" : "Free Up RAM",
                          action: { stats.freeRAM() })
+                StatCard(title: "CPU", icon: "cpu",
+                         value: "\(Int((stats.cpu * 100).rounded()))% in use",
+                         fraction: stats.cpu, tint: .orange)
             }
 
             VStack(spacing: 10) {

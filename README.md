@@ -2,10 +2,16 @@
 
 A free, open-source Mac cleaner in the spirit of CleanMyMac.
 
-- **Smart Scan**: finds user caches, logs, Xcode/npm/Gradle junk, old installers in Downloads and Trash, and cleans them in one click.
-- **Large & Old Files**: finds big files in your home folder, highlights ones not opened in 6+ months, and moves the ones you pick to Trash.
+- **Smart Scan**: finds user caches, logs, Xcode/npm/Gradle junk, old installers, incomplete downloads and Trash, and cleans them in one click. Caches of apps that are open are left alone.
+- **Space Lens**: shows which folders take the most space, with size bars; open any folder and drill down.
+- **Large & Old Files**: finds big files and highlights ones not opened in 6+ months.
+- **Duplicates**: finds identical copies of the same file (checked by content, not by name) and keeps the oldest.
 - **Uninstaller**: removes an app together with its leftover files in ~/Library.
-- **Storage and memory** at a glance, plus a "Free Up RAM" button.
+- **App Leftovers**: finds settings and data left behind by apps you already deleted.
+- **Optimization**: free up RAM, flush DNS, reindex Spotlight, rebuild Launch Services, thin Time Machine snapshots, run maintenance scripts; see the apps using the most memory; review launch agents and background items.
+- **Menu bar monitor**: CPU, memory and storage at a glance, with a Free Up RAM button.
+
+Memory numbers match Activity Monitor ("Memory Used") and storage matches Finder.
 
 Requires macOS 13 or later on Apple Silicon.
 

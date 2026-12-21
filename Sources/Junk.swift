@@ -70,6 +70,16 @@ enum JunkScanner {
             subtitle: ".dmg and .pkg files in Downloads (moved to Trash)",
             icon: "shippingbox", useTrash: true, items: installers))
 
+        let partialExt: Set<String> = ["crdownload", "download", "part", "partial", "opdownload"]
+        let partials = FS.children(home.appendingPathComponent("Downloads"))
+            .filter { partialExt.contains($0.pathExtension.lowercased()) }
+            .map { JunkItem(url: $0, size: FS.size(of: $0)) }
+            .sorted { $0.size > $1.size }
+        cats.append(JunkCategory(
+            id: "partial", title: "Incomplete Downloads",
+            subtitle: "Downloads that stopped halfway (moved to Trash)",
+            icon: "arrow.down.circle.dotted", useTrash: true, items: partials))
+
         cats.append(JunkCategory(
             id: "trash", title: "Trash",
             subtitle: "Files already in your Trash",

@@ -57,6 +57,7 @@ enum SystemInfo {
         return (Int64(v.volumeTotalCapacity ?? 0), v.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
+    /// Same number Activity Monitor shows as "Memory Used": app memory + wired + compressed.
     static func memory() -> (used: UInt64, total: UInt64) {
         let total = ProcessInfo.processInfo.physicalMemory
         var stats = vm_statistics64()
@@ -68,7 +69,56 @@ enum SystemInfo {
         }
         guard result == KERN_SUCCESS else { return (0, total) }
         let page = UInt64(vm_kernel_page_size)
-        let used = (UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page
+        let internal = UInt64(stats.internal_page_count)
+        let purgeable = UInt64(stats.purgeable_count)
+        let appMemory = internal > purgeable ? internal - purgeable : 0
+        let used = (appMemory + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page
         return (min(used, total), total)
+    }
+
+    static func swapUsed() -> UInt64 {
+        var sw = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &sw, &size, nil, 0) == 0 else { return 0 }
+        return UInt64(sw.xsu_used)
+    }
+
+    /// CPU ticks so far; the difference between two readings gives CPU use.
+    static func cpuTicks() -> (busy: UInt64, total: UInt64) {
+        var info = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let r = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+            }
+        }
+        guard r == KERN_SUCCESS else { return (0, 0) }
+        let user = UInt64(info.cpu_ticks.0), system = UInt64(info.cpu_ticks.1)
+        let idle = UInt64(info.cpu_ticks.2), nice = UInt64(info.cpu_ticks.3)
+        return (user + system + nice, user + system + idle + nice)
+    }
+}
+
+enum Shell {
+    /// Runs a shell command. With admin, macOS asks for the password first.
+    static func run(_ command: String, admin: Bool) -> (ok: Bool, output: String) {
+        let p = Process()
+        let pipe = Pipe()
+        if admin {
+            let escaped = command
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", "do shell script \"\(escaped)\" with administrator privileges"]
+        } else {
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-c", command]
+        }
+        p.standardOutput = pipe
+        p.standardError = pipe
+        do { try p.run() } catch { return (false, error.localizedDescription) }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus == 0, String(data: data, encoding: .utf8) ?? "")
     }
 }

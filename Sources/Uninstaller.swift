@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 
 struct AppInfo: Identifiable {
     let id: String          // full path
@@ -35,6 +36,45 @@ enum AppScanner {
             }
         }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    static func vendor(_ id: String) -> String {
+        id.split(separator: ".").prefix(2).joined(separator: ".")
+    }
+
+    /// Files left behind by apps that are no longer installed.
+    static func orphans() -> [Leftover] {
+        var installed = Set<String>()
+        let appDirs = ["/Applications", "/Applications/Utilities", "/System/Applications",
+                       "/System/Applications/Utilities", FS.home.appendingPathComponent("Applications").path]
+        for d in appDirs {
+            for u in FS.children(URL(fileURLWithPath: d)) where u.pathExtension == "app" {
+                if let b = Bundle(url: u)?.bundleIdentifier?.lowercased() { installed.insert(b) }
+            }
+        }
+        let vendors = Set(installed.map { vendor($0) })
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
+
+        var out: [Leftover] = []
+        let subs = ["Containers", "Saved Application State", "Preferences", "Application Scripts", "HTTPStorages", "WebKit"]
+        for sub in subs {
+            for c in FS.children(FS.library.appendingPathComponent(sub)) {
+                var name = c.lastPathComponent.lowercased()
+                for ext in [".plist", ".savedstate", ".binarycookies"] where name.hasSuffix(ext) {
+                    name = String(name.dropLast(ext.count))
+                }
+                let parts = name.split(separator: ".")
+                guard parts.count >= 3, !name.contains(" "),
+                      !name.hasPrefix("com.apple."), !name.hasPrefix("group.") else { continue }
+                if installed.contains(name) || running.contains(name) { continue }
+                if installed.contains(where: { name.hasPrefix($0 + ".") }) { continue }
+                if vendors.contains(vendor(name)) { continue }
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) != nil { continue }
+                let size = FS.size(of: c)
+                out.append(Leftover(url: c, size: size, selected: false))
+            }
+        }
+        return out.sorted { $0.size > $1.size }
     }
 
     static func leftovers(for app: AppInfo) -> [Leftover] {
@@ -115,6 +155,118 @@ final class UninstallerModel: ObservableObject {
             } catch {
                 self.message = "Could not remove \(app.name): \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+@MainActor
+final class OrphanModel: ObservableObject {
+    @Published var items: [Leftover] = []
+    @Published var scanning = false
+    @Published var scannedOnce = false
+    @Published var confirmTrash = false
+    @Published var message = ""
+
+    var selectedCount: Int { items.filter { $0.selected }.count }
+    var selectedTotal: Int64 { items.filter { $0.selected }.reduce(0) { $0 + $1.size } }
+
+    func scan() {
+        scanning = true
+        message = ""
+        Task.detached(priority: .userInitiated) {
+            let found = AppScanner.orphans()
+            await MainActor.run {
+                self.items = found
+                self.scanning = false
+                self.scannedOnce = true
+            }
+        }
+    }
+
+    func trashSelected() {
+        let targets = items.filter { $0.selected }.map { $0.url }
+        guard !targets.isEmpty else { return }
+        let freed = selectedTotal
+        Task { @MainActor in
+            do {
+                _ = try await NSWorkspace.shared.recycle(targets)
+                self.items.removeAll { $0.selected }
+                self.message = "Moved \(targets.count) item(s), \(FS.format(freed)), to Trash."
+            } catch {
+                self.message = "Some items could not be moved: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+struct OrphansView: View {
+    @ObservedObject var model: OrphanModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Settings and data left behind by apps you already deleted. Nothing is ticked until you check it.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button(model.scanning ? "Scanning…" : "Scan") { model.scan() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.scanning)
+            }
+
+            if model.scanning {
+                Spacer()
+                HStack { Spacer(); ProgressView("Looking for leftovers…"); Spacer() }
+                Spacer()
+            } else if model.items.isEmpty {
+                Spacer()
+                HStack {
+                    Spacer()
+                    VStack(spacing: 8) {
+                        Image(systemName: "folder.badge.minus").font(.system(size: 44)).foregroundStyle(.secondary)
+                        Text(model.scannedOnce ? "No leftovers found." : "Find files from apps that are gone.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                Spacer()
+            } else {
+                List {
+                    ForEach($model.items) { $l in
+                        HStack(spacing: 10) {
+                            Toggle("", isOn: $l.selected).labelsHidden()
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(l.url.lastPathComponent).lineLimit(1)
+                                Text(FS.shortPath(l.url.deletingLastPathComponent()))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Text(FS.format(l.size)).monospacedDigit().foregroundStyle(.secondary)
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([l.url])
+                            } label: { Image(systemName: "magnifyingglass") }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                .listStyle(.inset)
+            }
+
+            HStack {
+                Text(model.message.isEmpty
+                     ? "\(model.selectedCount) selected · \(FS.format(model.selectedTotal))"
+                     : model.message)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Move to Trash") { model.confirmTrash = true }
+                    .disabled(model.selectedCount == 0)
+            }
+        }
+        .padding(20)
+        .navigationTitle("App Leftovers")
+        .confirmationDialog("Move \(model.selectedCount) item(s) to Trash?", isPresented: $model.confirmTrash) {
+            Button("Move to Trash", role: .destructive) { model.trashSelected() }
+        } message: {
+            Text("You can still get them back from the Trash until you empty it.")
         }
     }
 }
