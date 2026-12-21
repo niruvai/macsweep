@@ -75,15 +75,18 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $nav.pane) {
+            List {
                 ForEach(sections, id: \.self) { sec in
                     Section(sec) {
                         ForEach(Pane.allCases.filter { $0.section == sec }) { p in
-                            Label(p.rawValue, systemImage: p.icon).tag(p as Pane?)
+                            SidebarButton(pane: p, selected: (nav.pane ?? .smart) == p) {
+                                nav.pane = p
+                            }
                         }
                     }
                 }
             }
+            .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
             .safeAreaInset(edge: .bottom) {
                 Button {
@@ -111,6 +114,29 @@ struct ContentView: View {
 }
 
 // MARK: - Shared pieces
+
+struct SidebarButton: View {
+    let pane: Pane
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(pane.rawValue, systemImage: pane.icon)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(selected ? Color.accentColor : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+    }
+}
 
 struct StatCard: View {
     let title: String

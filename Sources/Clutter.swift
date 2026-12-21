@@ -229,6 +229,21 @@ final class SpaceLensModel: ObservableObject {
 
     var total: Int64 { entries.reduce(0) { $0 + $1.size } }
 
+    /// Folders that must never be thrown away from here.
+    func isProtected(_ url: URL) -> Bool {
+        let home = FS.home.path
+        let keep: Set<String> = [
+            "/", "/Applications", "/Library", "/System", "/Users", "/private", "/usr", "/bin", "/sbin", "/opt", "/etc", "/var",
+            home, home + "/Library", home + "/Desktop", home + "/Documents", home + "/Downloads",
+            home + "/Pictures", home + "/Movies", home + "/Music", home + "/Public", home + "/Applications",
+        ]
+        let p = url.standardizedFileURL.path
+        if keep.contains(p) { return true }
+        // Anything directly inside ~/Library or /Library holds settings other apps rely on.
+        let parent = url.deletingLastPathComponent().standardizedFileURL.path
+        return parent == "/" || parent == "/System" || parent == home + "/Library" || parent == "/Library"
+    }
+
     func open(_ url: URL) {
         path = url
         load()
@@ -325,9 +340,14 @@ struct SpaceLensView: View {
                         } label: { Image(systemName: "magnifyingglass") }
                         .buttonStyle(.borderless)
                         .help("Show in Finder")
-                        Button { model.pending = e } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
-                            .help("Move to Trash")
+                        if model.isProtected(e.url) {
+                            Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                                .help("Important system folder, can't be removed here")
+                        } else {
+                            Button { model.pending = e } label: { Image(systemName: "trash") }
+                                .buttonStyle(.borderless)
+                                .help("Move to Trash")
+                        }
                         if e.isDir {
                             Button { model.open(e.url) } label: { Image(systemName: "chevron.right") }
                                 .buttonStyle(.borderless)
