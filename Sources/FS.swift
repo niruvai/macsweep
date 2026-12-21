@@ -35,6 +35,10 @@ enum FS {
         ByteCountFormatter.string(fromByteCount: max(bytes, 0), countStyle: .file)
     }
 
+    static func formatMemory(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+    }
+
     static func shortPath(_ url: URL) -> String {
         url.path.replacingOccurrences(of: home.path, with: "~")
     }

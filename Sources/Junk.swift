@@ -6,6 +6,7 @@ struct JunkItem: Identifiable {
     let url: URL
     let size: Int64
     var selected: Bool = true
+    var note: String? = nil
 }
 
 struct JunkCategory: Identifiable {
@@ -32,8 +33,9 @@ enum JunkScanner {
             id: "cache", title: "User Cache Files",
             subtitle: "Temporary files that apps rebuild automatically",
             icon: "internaldrive", useTrash: false,
-            items: items(in: [lib.appendingPathComponent("Caches")],
-                         skip: [myID, "CloudKit", "com.apple.bird", "FamilyCircle", "com.apple.HomeKit"])))
+            items: markOpenApps(items(in: [lib.appendingPathComponent("Caches")],
+                         skip: [myID, "CloudKit", "com.apple.bird", "FamilyCircle", "com.apple.HomeKit",
+                                "ms-playwright", "huggingface", "torch"]))))
 
         cats.append(JunkCategory(
             id: "logs", title: "Log Files",
@@ -75,6 +77,32 @@ enum JunkScanner {
             items: items(in: [home.appendingPathComponent(".Trash")])))
 
         return cats.filter { !$0.items.isEmpty }
+    }
+
+    /// Caches of apps that are open right now are left unticked, so they are not pulled out from under the app.
+    static func markOpenApps(_ list: [JunkItem]) -> [JunkItem] {
+        var keys: [String] = []
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if let b = app.bundleIdentifier?.lowercased() {
+                keys.append(b)
+                let parts = b.split(separator: ".")
+                if parts.count >= 2 { keys.append(String(parts[1])) }   // e.g. "adobe", "google"
+            }
+            if let n = app.localizedName?.lowercased() {
+                keys.append(n)
+                if let first = n.split(separator: " ").first { keys.append(String(first)) }
+            }
+        }
+        let keySet = Set(keys.filter { $0.count >= 4 })
+        return list.map { item in
+            let name = item.url.lastPathComponent.lowercased()
+            let open = keySet.contains(name) || keySet.contains(where: { name.hasPrefix($0 + ".") })
+            guard open else { return item }
+            var i = item
+            i.selected = false
+            i.note = "app is open"
+            return i
+        }
     }
 
     static func items(in dirs: [URL], skip: [String] = []) -> [JunkItem] {

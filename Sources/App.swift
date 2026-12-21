@@ -3,11 +3,20 @@ import AppKit
 
 @main
 struct MacSweepApp: App {
+    @StateObject private var nav = NavModel()
+
     var body: some Scene {
         WindowGroup("MacSweep") {
-            ContentView()
+            ContentView(nav: nav)
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandMenu("Go") {
+                Button("Smart Scan") { nav.pane = .smart }.keyboardShortcut("1")
+                Button("Large & Old Files") { nav.pane = .large }.keyboardShortcut("2")
+                Button("Uninstaller") { nav.pane = .uninstaller }.keyboardShortcut("3")
+            }
+        }
     }
 }
 
@@ -31,10 +40,10 @@ final class NavModel: ObservableObject {
 }
 
 struct ContentView: View {
+    @ObservedObject var nav: NavModel
     @StateObject private var junk = JunkModel()
     @StateObject private var large = LargeFilesModel()
     @StateObject private var apps = UninstallerModel()
-    @StateObject private var nav = NavModel()
 
     var body: some View {
         NavigationSplitView {
@@ -141,7 +150,7 @@ struct SmartScanView: View {
                          fraction: stats.diskTotal > 0 ? Double(stats.diskTotal - stats.diskFree) / Double(stats.diskTotal) : 0,
                          tint: .blue)
                 StatCard(title: "Memory", icon: "memorychip",
-                         value: "\(FS.format(Int64(stats.ramUsed))) of \(FS.format(Int64(stats.ramTotal))) in use",
+                         value: "\(FS.formatMemory(stats.ramUsed)) of \(FS.formatMemory(stats.ramTotal)) in use",
                          fraction: stats.ramTotal > 0 ? Double(stats.ramUsed) / Double(stats.ramTotal) : 0,
                          tint: .purple,
                          actionTitle: "Free Up RAM",
@@ -221,6 +230,9 @@ struct CategoryRow: View {
                 HStack {
                     Toggle("", isOn: $item.selected).labelsHidden()
                     Text(item.url.lastPathComponent).lineLimit(1)
+                    if let note = item.note {
+                        Text(note).font(.caption).foregroundStyle(Color.orange)
+                    }
                     Spacer()
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([item.url])
