@@ -13,7 +13,8 @@ struct MacSweepApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands {
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                Button("About MacSweep") { nav.showAbout = true }
                 Button("Check for Updates…") { updater.check(manual: true) }
             }
             CommandMenu("Go") {
@@ -65,6 +66,7 @@ enum Pane: String, CaseIterable, Identifiable {
 @MainActor
 final class NavModel: ObservableObject {
     @Published var pane: Pane? = .smart
+    @Published var showAbout = false
 }
 
 struct ContentView: View {
@@ -102,6 +104,9 @@ struct ContentView: View {
         }
         .frame(minWidth: 1000, minHeight: 660)
         .onAppear { updater.start() }
+        .sheet(isPresented: $nav.showAbout) {
+            AboutView(version: updater.currentVersion) { nav.showAbout = false }
+        }
     }
 
     @ViewBuilder private var page: some View {
@@ -157,7 +162,7 @@ struct Sidebar: View {
 
             Spacer(minLength: 0)
             Divider()
-            UpdateFooter(updater: updater)
+            UpdateFooter(updater: updater, nav: nav)
         }
         .background(.regularMaterial)
     }
@@ -191,6 +196,7 @@ struct SidebarButton: View {
 
 struct UpdateFooter: View {
     @ObservedObject var updater: Updater
+    @ObservedObject var nav: NavModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -209,10 +215,16 @@ struct UpdateFooter: View {
                     .disabled(updater.working)
             }
 
+            Button { nav.showAbout = true } label: {
+                Text("Made with ♥ by Nirob Islam").font(.caption2).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+
             HStack(spacing: 6) {
                 Text("Version \(updater.currentVersion)").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 Menu {
+                    Button("About MacSweep") { nav.showAbout = true }
                     Button("Check for Updates") { updater.check(manual: true) }
                     Toggle("Install updates automatically", isOn: $updater.autoInstall)
                 } label: {

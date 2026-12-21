@@ -38,7 +38,7 @@ if [ -n "$VERSION" ]; then
 fi
 
 # Local installs use your own signing certificate if you have one (keeps permissions across rebuilds).
-CERT="${SIGN_CERT:-}"
+CERT="${SIGN_IDENTITY:-${SIGN_CERT:-}}"
 if $INSTALL && [ -z "$CERT" ]; then
   CERT=$(security find-identity -v -p codesigning 2>/dev/null | grep '"' | head -1 | sed -E 's/.*"(.*)".*/\1/' || true)
 fi
