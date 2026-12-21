@@ -4,13 +4,18 @@ import AppKit
 @main
 struct MacSweepApp: App {
     @StateObject private var nav = NavModel()
+    @StateObject private var updater = Updater()
 
     var body: some Scene {
         WindowGroup("MacSweep") {
-            ContentView(nav: nav)
+            ContentView(nav: nav, updater: updater)
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.check(manual: true) }
+            }
             CommandMenu("Go") {
                 ForEach(Array(Pane.allCases.enumerated()), id: \.element) { item in
                     Button(item.element.rawValue) { nav.pane = item.element }
@@ -56,6 +61,7 @@ enum Pane: String, CaseIterable, Identifiable {
     }
 }
 
+
 @MainActor
 final class NavModel: ObservableObject {
     @Published var pane: Pane? = .smart
@@ -63,6 +69,7 @@ final class NavModel: ObservableObject {
 
 struct ContentView: View {
     @ObservedObject var nav: NavModel
+    @ObservedObject var updater: Updater
     @StateObject private var junk = JunkModel()
     @StateObject private var lens = SpaceLensModel()
     @StateObject private var large = LargeFilesModel()
@@ -71,13 +78,73 @@ struct ContentView: View {
     @StateObject private var orphans = OrphanModel()
     @StateObject private var optimize = OptimizeModel()
 
+    private var current: Pane { nav.pane ?? .smart }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(nav: nav, updater: updater)
+                .frame(width: 230)
+            Divider()
+            VStack(spacing: 0) {
+                PageHeader(pane: current)
+                page
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(
+                ZStack(alignment: .top) {
+                    Color(nsColor: .windowBackgroundColor)
+                    LinearGradient(colors: current.colors.map { $0.opacity(0.10) } + [Color.clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 260)
+                }
+                .ignoresSafeArea()
+            )
+        }
+        .frame(minWidth: 1000, minHeight: 660)
+        .onAppear { updater.start() }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch current {
+        case .smart: SmartScanView(model: junk)
+        case .lens: SpaceLensView(model: lens)
+        case .large: LargeFilesView(model: large)
+        case .duplicates: DuplicatesView(model: dups)
+        case .uninstaller: UninstallerView(model: apps)
+        case .leftovers: OrphansView(model: orphans)
+        case .optimize: OptimizeView(model: optimize)
+        }
+    }
+}
+
+struct Sidebar: View {
+    @ObservedObject var nav: NavModel
+    @ObservedObject var updater: Updater
     private let sections = ["Cleanup", "My Clutter", "Applications", "Performance"]
 
     var body: some View {
-        NavigationSplitView {
-            List {
-                ForEach(sections, id: \.self) { sec in
-                    Section(sec) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("MacSweep").font(.system(size: 16, weight: .bold, design: .rounded))
+                    Text("Free Mac cleaner").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 40)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(sections, id: \.self) { sec in
+                        Text(sec.uppercased())
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 12)
+                            .padding(.bottom, 4)
                         ForEach(Pane.allCases.filter { $0.section == sec }) { p in
                             SidebarButton(pane: p, selected: (nav.pane ?? .smart) == p) {
                                 nav.pane = p
@@ -85,35 +152,16 @@ struct ContentView: View {
                         }
                     }
                 }
+                .padding(.bottom, 10)
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    FS.openFullDiskAccessSettings()
-                } label: {
-                    Label("Full Disk Access", systemImage: "lock.open")
-                }
-                .buttonStyle(.borderless)
-                .padding(10)
-                .help("Give MacSweep Full Disk Access so it can clean everything")
-            }
-        } detail: {
-            switch nav.pane ?? .smart {
-            case .smart: SmartScanView(model: junk)
-            case .lens: SpaceLensView(model: lens)
-            case .large: LargeFilesView(model: large)
-            case .duplicates: DuplicatesView(model: dups)
-            case .uninstaller: UninstallerView(model: apps)
-            case .leftovers: OrphansView(model: orphans)
-            case .optimize: OptimizeView(model: optimize)
-            }
+
+            Spacer(minLength: 0)
+            Divider()
+            UpdateFooter(updater: updater)
         }
-        .frame(minWidth: 960, minHeight: 640)
+        .background(.regularMaterial)
     }
 }
-
-// MARK: - Shared pieces
 
 struct SidebarButton: View {
     let pane: Pane
@@ -122,50 +170,163 @@ struct SidebarButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(pane.rawValue, systemImage: pane.icon)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 5)
-                .padding(.horizontal, 8)
-                .contentShape(Rectangle())
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(selected ? Color.accentColor : Color.clear)
-                )
+            HStack(spacing: 10) {
+                IconTile(systemImage: pane.icon, gradient: pane.gradient, size: 24)
+                Text(pane.rawValue)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                Spacer()
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? Color.primary.opacity(0.09) : Color.clear)
+            )
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+        .padding(.horizontal, 10)
     }
 }
 
-struct StatCard: View {
-    let title: String
-    let icon: String
-    let value: String
-    let fraction: Double
-    let tint: Color
-    var actionTitle: String? = nil
-    var action: (() -> Void)? = nil
+struct UpdateFooter: View {
+    @ObservedObject var updater: Updater
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(title, systemImage: icon).font(.headline)
-                Spacer()
-                if let actionTitle, let action {
-                    Button(actionTitle, action: action).controlSize(.small)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                FS.openFullDiskAccessSettings()
+            } label: {
+                Label("Full Disk Access", systemImage: "lock.open")
+                    .font(.caption)
             }
-            ProgressView(value: min(max(fraction, 0), 1)).tint(tint)
-            Text(value).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.8)
+            .buttonStyle(.borderless)
+            .help("Give MacSweep Full Disk Access so it can clean everything")
+
+            if updater.updateAvailable, let v = updater.latestVersion {
+                Button(updater.working ? "Updating…" : "Update to \(v)") { updater.install() }
+                    .buttonStyle(GradientButtonStyle(colors: Pane.smart.colors))
+                    .disabled(updater.working)
+            }
+
+            HStack(spacing: 6) {
+                Text("Version \(updater.currentVersion)").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    Button("Check for Updates") { updater.check(manual: true) }
+                    Toggle("Install updates automatically", isOn: $updater.autoInstall)
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
+            }
+            if !updater.status.isEmpty {
+                Text(updater.status).font(.caption2).foregroundStyle(.secondary)
+            }
         }
         .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))
     }
 }
+
+// MARK: - Smart Scan
+
+struct SmartScanView: View {
+    @ObservedObject var model: JunkModel
+    @StateObject private var stats = StatsModel()
+
+    private var headline: String {
+        if model.scanning { return "Looking for junk…" }
+        if model.cleaning { return "Cleaning up…" }
+        if let freed = model.lastCleaned {
+            return freed > 0 ? "Freed \(FS.format(freed))" : "Your Mac is already clean"
+        }
+        return "Ready when you are"
+    }
+
+    private var subline: String {
+        if model.scanning || model.cleaning { return "This takes a few seconds." }
+        if model.lastCleaned != nil { return "Press Scan to check again." }
+        return "Caches, logs, developer junk, old installers and more."
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 14) {
+                RingStat(title: "Storage", icon: "internaldrive.fill", fraction: stats.diskFraction,
+                         colors: [Color.cyan, Color.blue],
+                         main: "\(FS.format(stats.diskFree)) free",
+                         detail: "\(FS.format(stats.diskUsed)) of \(FS.format(stats.diskTotal)) used")
+                RingStat(title: "Memory", icon: "memorychip", fraction: stats.ramFraction,
+                         colors: [Color.purple, Color.pink],
+                         main: "\(FS.formatMemory(stats.ramUsed)) used",
+                         detail: stats.memoryDetail,
+                         actionTitle: stats.freeingRAM ? "Freeing…" : "Free Up RAM",
+                         action: { stats.freeRAM() })
+                RingStat(title: "CPU", icon: "cpu", fraction: stats.cpu,
+                         colors: [Color.orange, Color.red],
+                         main: "\(Int((stats.cpu * 100).rounded()))% busy",
+                         detail: "\(ProcessInfo.processInfo.activeProcessorCount) cores")
+            }
+
+            if model.categories.isEmpty || model.scanning || model.cleaning {
+                Spacer()
+                VStack(spacing: 16) {
+                    GlowButton(title: model.scanning ? "" : (model.cleaning ? "" : "Scan"),
+                               colors: Pane.smart.colors,
+                               busy: model.scanning || model.cleaning,
+                               size: 170) { model.scan() }
+                    Text(headline).font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text(subline).foregroundStyle(.secondary)
+                }
+                Spacer()
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(FS.format(model.selectedTotal))
+                            .font(.system(size: 42, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Pane.smart.gradient)
+                            .monospacedDigit()
+                        Text("of junk selected to remove").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Rescan") { model.scan() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    Button("Clean Now") { model.confirmClean = true }
+                        .buttonStyle(GradientButtonStyle(colors: Pane.smart.colors))
+                        .disabled(model.selectedTotal == 0)
+                }
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach($model.categories) { $c in
+                            Card { CategoryRow(category: $c) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if !model.message.isEmpty {
+                HStack {
+                    Text(model.message).font(.caption).foregroundStyle(.secondary)
+                    Button("Open Settings") { FS.openFullDiskAccessSettings() }.controlSize(.small)
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+        .confirmationDialog("Remove \(FS.format(model.selectedTotal)) of junk?", isPresented: $model.confirmClean) {
+            Button("Clean Now", role: .destructive) { model.clean() }
+        } message: {
+            Text("Caches and logs are deleted right away (apps rebuild them). Installers and downloads go to the Trash.")
+        }
+    }
+}
+
+// MARK: - Live stats
 
 @MainActor
 final class StatsModel: ObservableObject {
@@ -182,6 +343,11 @@ final class StatsModel: ObservableObject {
     var diskUsed: Int64 { max(diskTotal - diskFree, 0) }
     var diskFraction: Double { diskTotal > 0 ? Double(diskUsed) / Double(diskTotal) : 0 }
     var ramFraction: Double { ramTotal > 0 ? Double(ramUsed) / Double(ramTotal) : 0 }
+    var memoryDetail: String {
+        var t = "of \(FS.formatMemory(ramTotal))"
+        if swapUsed > 0 { t += " · swap \(FS.formatMemory(swapUsed))" }
+        return t
+    }
     var memoryText: String {
         var t = "\(FS.formatMemory(ramUsed)) of \(FS.formatMemory(ramTotal)) used"
         if swapUsed > 0 { t += " · swap \(FS.formatMemory(swapUsed))" }
@@ -260,92 +426,6 @@ struct MenuBarView: View {
     }
 }
 
-// MARK: - Smart Scan
-
-struct SmartScanView: View {
-    @ObservedObject var model: JunkModel
-    @StateObject private var stats = StatsModel()
-
-    var body: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 14) {
-                StatCard(title: "Storage", icon: "internaldrive.fill",
-                         value: "\(FS.format(stats.diskUsed)) used · \(FS.format(stats.diskFree)) free of \(FS.format(stats.diskTotal))",
-                         fraction: stats.diskFraction, tint: .blue)
-                StatCard(title: "Memory", icon: "memorychip",
-                         value: stats.memoryText,
-                         fraction: stats.ramFraction, tint: .purple,
-                         actionTitle: stats.freeingRAM ? "Freeing…" : "Free Up RAM",
-                         action: { stats.freeRAM() })
-                StatCard(title: "CPU", icon: "cpu",
-                         value: "\(Int((stats.cpu * 100).rounded()))% in use",
-                         fraction: stats.cpu, tint: .orange)
-            }
-
-            VStack(spacing: 10) {
-                if model.scanning || model.cleaning {
-                    ProgressView().controlSize(.large)
-                    Text(model.scanning ? "Scanning your Mac…" : "Cleaning…").foregroundStyle(.secondary)
-                } else if model.categories.isEmpty {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 56))
-                        .foregroundStyle(LinearGradient(colors: [.teal, .blue], startPoint: .top, endPoint: .bottom))
-                    if let freed = model.lastCleaned {
-                        Text(freed > 0 ? "Freed \(FS.format(freed)). Your Mac is clean!" : "Nothing to clean. Your Mac is clean!")
-                            .font(.title3.weight(.semibold))
-                    } else {
-                        Text("Find junk files and free up space").font(.title3.weight(.semibold))
-                    }
-                } else {
-                    Text(FS.format(model.selectedTotal))
-                        .font(.system(size: 46, weight: .bold, design: .rounded))
-                        .foregroundStyle(LinearGradient(colors: [.teal, .blue], startPoint: .leading, endPoint: .trailing))
-                    Text("of junk selected").foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 12) {
-                    if model.categories.isEmpty {
-                        Button { model.scan() } label: {
-                            Text("Scan").frame(width: 120)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("Rescan") { model.scan() }
-                        Button { model.clean() } label: {
-                            Text("Clean").frame(width: 120)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.selectedTotal == 0)
-                    }
-                }
-                .controlSize(.large)
-                .disabled(model.scanning || model.cleaning)
-            }
-            .padding(.vertical, 6)
-
-            if !model.categories.isEmpty && !model.scanning && !model.cleaning {
-                List {
-                    ForEach($model.categories) { $c in
-                        CategoryRow(category: $c)
-                    }
-                }
-                .listStyle(.inset)
-            } else {
-                Spacer()
-            }
-
-            if !model.message.isEmpty {
-                HStack {
-                    Text(model.message).font(.caption).foregroundStyle(.secondary)
-                    Button("Open Settings") { FS.openFullDiskAccessSettings() }.controlSize(.small)
-                }
-            }
-        }
-        .padding(20)
-        .navigationTitle("Smart Scan")
-    }
-}
-
 struct CategoryRow: View {
     @Binding var category: JunkCategory
 
@@ -405,7 +485,7 @@ struct LargeFilesView: View {
                 Toggle("Only files not opened in 6+ months", isOn: $model.onlyOld)
                 Spacer()
                 Button(model.scanning ? "Scanning…" : "Scan") { model.scan() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GradientButtonStyle(colors: Pane.large.colors))
                     .disabled(model.scanning)
             }
 
@@ -455,7 +535,7 @@ struct LargeFilesView: View {
                         }
                     }
                 }
-                .listStyle(.inset)
+                .cardList()
             }
 
             HStack {
@@ -468,8 +548,7 @@ struct LargeFilesView: View {
                     .disabled(model.selectedCount == 0)
             }
         }
-        .padding(20)
-        .navigationTitle("Large & Old Files")
+        .pagePadding()
         .confirmationDialog("Move \(model.selectedCount) file(s) to Trash?", isPresented: $model.confirmTrash) {
             Button("Move to Trash", role: .destructive) { model.trashSelected() }
         } message: {
@@ -497,20 +576,33 @@ struct UninstallerView: View {
                 if model.loading {
                     Spacer(); ProgressView(); Spacer()
                 } else {
-                    List(filtered, selection: Binding<String?>(
-                        get: { model.selectedID },
-                        set: { id in
-                            if let id, let a = model.apps.first(where: { $0.id == id }) { model.select(a) }
-                        })) { app in
-                        HStack(spacing: 10) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                                .resizable().frame(width: 28, height: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(app.name).lineLimit(1)
-                                Text(app.size > 0 ? FS.format(app.size) : "…")
-                                    .font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(filtered) { app in
+                                Button { model.select(app) } label: {
+                                    HStack(spacing: 10) {
+                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                                            .resizable().frame(width: 30, height: 30)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(app.name).lineLimit(1)
+                                            Text(app.size > 0 ? FS.format(app.size) : "…")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 8)
+                                    .contentShape(Rectangle())
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(model.selectedID == app.id ? Color.primary.opacity(0.09) : Color.clear)
+                                    )
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                     }
                 }
             }
@@ -520,7 +612,6 @@ struct UninstallerView: View {
 
             detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationTitle("Uninstaller")
         .onAppear { if model.apps.isEmpty { model.load() } }
     }
 
@@ -553,7 +644,7 @@ struct UninstallerView: View {
                             }
                         }
                     }
-                    .listStyle(.inset)
+                    .cardList()
                 }
                 Spacer(minLength: 0)
                 HStack {
@@ -563,12 +654,12 @@ struct UninstallerView: View {
                     Button(role: .destructive) { model.confirmUninstall = true } label: {
                         Text("Uninstall").frame(width: 110)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GradientButtonStyle(colors: Pane.uninstaller.colors))
                     .tint(.red)
                     .controlSize(.large)
                 }
             }
-            .padding(20)
+            .pagePadding()
             .confirmationDialog("Uninstall \(app.name)?", isPresented: $model.confirmUninstall) {
                 Button("Uninstall", role: .destructive) { model.uninstall(app) }
             } message: {

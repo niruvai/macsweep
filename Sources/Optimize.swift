@@ -239,9 +239,8 @@ struct OptimizeView: View {
                     Text(model.message).foregroundStyle(.secondary)
                 }
             }
-            .padding(20)
+            .pagePadding()
         }
-        .navigationTitle("Optimization")
         .onAppear { model.refresh() }
         .confirmationDialog("Remove \(model.pendingAgent?.label ?? "this item")?",
                             isPresented: Binding(get: { model.pendingAgent != nil },

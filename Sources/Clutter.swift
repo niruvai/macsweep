@@ -136,7 +136,7 @@ struct DuplicatesView: View {
                 Text("The oldest copy in each group is kept.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(model.scanning ? "Scanning…" : "Scan") { model.scan() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GradientButtonStyle(colors: Pane.duplicates.colors))
                     .disabled(model.scanning)
             }
 
@@ -186,7 +186,7 @@ struct DuplicatesView: View {
                         }
                     }
                 }
-                .listStyle(.inset)
+                .cardList()
             }
 
             HStack {
@@ -199,8 +199,7 @@ struct DuplicatesView: View {
                     .disabled(model.selectedCount == 0)
             }
         }
-        .padding(20)
-        .navigationTitle("Duplicates")
+        .pagePadding()
         .confirmationDialog("Move \(model.selectedCount) duplicate(s) to Trash?", isPresented: $model.confirmTrash) {
             Button("Move to Trash", role: .destructive) { model.trashSelected() }
         } message: {
@@ -358,14 +357,13 @@ struct SpaceLensView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .listStyle(.inset)
+                .cardList()
             }
 
             Text(model.message.isEmpty ? "This folder: \(FS.format(model.total))" : model.message)
                 .foregroundStyle(.secondary)
         }
-        .padding(20)
-        .navigationTitle("Space Lens")
+        .pagePadding()
         .onAppear { if model.entries.isEmpty && !model.loading { model.load() } }
         .confirmationDialog("Move \(model.pending?.url.lastPathComponent ?? "this") to Trash?",
                             isPresented: Binding(get: { model.pending != nil },

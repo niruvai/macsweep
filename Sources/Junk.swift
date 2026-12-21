@@ -144,6 +144,7 @@ final class JunkModel: ObservableObject {
     @Published var cleaning = false
     @Published var lastCleaned: Int64? = nil
     @Published var message = ""
+    @Published var confirmClean = false
 
     var selectedTotal: Int64 { categories.reduce(0) { $0 + $1.selectedTotal } }
 

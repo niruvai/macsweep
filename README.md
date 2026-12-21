@@ -15,7 +15,15 @@ Memory numbers match Activity Monitor ("Memory Used") and storage matches Finder
 
 Requires macOS 13 or later on Apple Silicon.
 
-## Build
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/niruvai/macsweep/main/scripts/install.sh | bash
+```
+
+MacSweep keeps itself up to date from GitHub Releases (you can turn this off with the gear button at the bottom of the sidebar).
+
+## Build from source
 
 ```bash
 ./build.sh

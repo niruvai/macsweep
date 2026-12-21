@@ -2,6 +2,7 @@ name: Build
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,10 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compile
-        run: |
-          APP=build/MacSweep.app
-          mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
-          swiftc -O -parse-as-library -target arm64-apple-macos13.0 Sources/*.swift -o $APP/Contents/MacOS/MacSweep
-          cp Info.plist $APP/Contents/Info.plist
-          iconutil -c icns Icon/AppIcon.iconset -o $APP/Contents/Resources/AppIcon.icns
-          codesign --force --deep -s - $APP
+        run: ./scripts/build.sh
