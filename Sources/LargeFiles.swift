@@ -40,6 +40,7 @@ enum LargeFileScanner {
 
 @MainActor
 final class LargeFilesModel: ObservableObject {
+    @Published var confirmTrash = false
     @Published var files: [BigFile] = []
     @Published var scanning = false
     @Published var minMB = 100

@@ -59,6 +59,7 @@ enum AppScanner {
 
 @MainActor
 final class UninstallerModel: ObservableObject {
+    @Published var confirmUninstall = false
     @Published var apps: [AppInfo] = []
     @Published var selectedID: String?
     @Published var leftovers: [Leftover] = []

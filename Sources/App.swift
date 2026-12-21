@@ -25,15 +25,20 @@ enum Pane: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
+final class NavModel: ObservableObject {
+    @Published var pane: Pane? = .smart
+}
+
 struct ContentView: View {
     @StateObject private var junk = JunkModel()
     @StateObject private var large = LargeFilesModel()
     @StateObject private var apps = UninstallerModel()
-    @State private var pane: Pane? = .smart
+    @StateObject private var nav = NavModel()
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $pane) {
+            List(selection: $nav.pane) {
                 ForEach(Pane.allCases) { p in
                     Label(p.rawValue, systemImage: p.icon).tag(p as Pane?)
                 }
@@ -50,7 +55,7 @@ struct ContentView: View {
                 .help("Give MacSweep Full Disk Access so it can clean everything")
             }
         } detail: {
-            switch pane ?? .smart {
+            switch nav.pane ?? .smart {
             case .smart: SmartScanView(model: junk)
             case .large: LargeFilesView(model: large)
             case .uninstaller: UninstallerView(model: apps)
@@ -249,7 +254,6 @@ struct CategoryRow: View {
 
 struct LargeFilesView: View {
     @ObservedObject var model: LargeFilesModel
-    @State private var confirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -323,13 +327,13 @@ struct LargeFilesView: View {
                      : model.message)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Move to Trash") { confirm = true }
+                Button("Move to Trash") { model.confirmTrash = true }
                     .disabled(model.selectedCount == 0)
             }
         }
         .padding(20)
         .navigationTitle("Large & Old Files")
-        .confirmationDialog("Move \(model.selectedCount) file(s) to Trash?", isPresented: $confirm) {
+        .confirmationDialog("Move \(model.selectedCount) file(s) to Trash?", isPresented: $model.confirmTrash) {
             Button("Move to Trash", role: .destructive) { model.trashSelected() }
         } message: {
             Text("You can still get them back from the Trash until you empty it.")
@@ -341,7 +345,6 @@ struct LargeFilesView: View {
 
 struct UninstallerView: View {
     @ObservedObject var model: UninstallerModel
-    @State private var confirm = false
 
     private var filtered: [AppInfo] {
         model.search.isEmpty ? model.apps
@@ -420,7 +423,7 @@ struct UninstallerView: View {
                     let extra = model.leftovers.filter { $0.selected }.reduce(Int64(0)) { $0 + $1.size }
                     Text("Total: \(FS.format(app.size + extra))").foregroundStyle(.secondary)
                     Spacer()
-                    Button(role: .destructive) { confirm = true } label: {
+                    Button(role: .destructive) { model.confirmUninstall = true } label: {
                         Text("Uninstall").frame(width: 110)
                     }
                     .buttonStyle(.borderedProminent)
@@ -429,7 +432,7 @@ struct UninstallerView: View {
                 }
             }
             .padding(20)
-            .confirmationDialog("Uninstall \(app.name)?", isPresented: $confirm) {
+            .confirmationDialog("Uninstall \(app.name)?", isPresented: $model.confirmUninstall) {
                 Button("Uninstall", role: .destructive) { model.uninstall(app) }
             } message: {
                 Text("The app and the selected leftover files will be moved to the Trash. The app will be quit first.")
